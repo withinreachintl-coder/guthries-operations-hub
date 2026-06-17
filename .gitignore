@@ -42,3 +42,10 @@ next-env.d.ts
 
 .vercel
 .env*.local
+
+# claude code local config (machine-specific paths; contains live API keys)
+.claude/
+
+# operational data — keep real inspection/LP/R&M data out of git history
+scripts/backfill.sql
+/snapshots/

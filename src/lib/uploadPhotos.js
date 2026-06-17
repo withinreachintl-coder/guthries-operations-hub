@@ -1,6 +1,19 @@
-// Browser helper: upload photos directly to Google Drive via resumable
-// upload sessions minted by /api/drive-session. Bypasses the Vercel 4.5 MB
-// request body limit by sending bytes browser → Google, never through our API.
+// Browser helper: upload photos directly to Supabase Storage via signed upload
+// URLs minted by /api/storage-session. Bytes go browser -> Storage, never
+// through our API, so Vercel's request body limit doesn't apply.
+import { createClient } from "@supabase/supabase-js";
+
+const BUCKET = "guthries-photos";
+
+let client;
+function sb() {
+  if (client) return client;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL / _ANON_KEY not set");
+  client = createClient(url, key, { auth: { persistSession: false } });
+  return client;
+}
 
 function dataUrlToBlob(dataUrl) {
   const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
@@ -12,42 +25,41 @@ function dataUrlToBlob(dataUrl) {
 }
 
 /**
+ * @param {string} formType
  * @param {string} location
  * @param {{name:string, mimeType:string, dataUrl:string}[]} files
- * @returns {Promise<{fileId:string, webViewLink:string, name:string}[]>}
+ * @returns {Promise<{path:string, name:string}[]>}
  */
-export async function uploadPhotosToDrive(location, files) {
+export async function uploadPhotosToStorage(formType, location, files) {
   if (!files.length) return [];
-  const sessRes = await fetch("/api/drive-session", {
+  const sessRes = await fetch("/api/storage-session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      formType,
       location,
       files: files.map((f) => ({ name: f.name, mimeType: f.mimeType })),
     }),
   });
   if (!sessRes.ok) {
     const t = await sessRes.text();
-    throw new Error(`drive-session failed (${sessRes.status}): ${t}`);
+    throw new Error(`storage-session failed (${sessRes.status}): ${t}`);
   }
   const { sessions } = await sessRes.json();
   if (!Array.isArray(sessions) || sessions.length !== files.length)
-    throw new Error("drive-session returned wrong number of sessions");
+    throw new Error("storage-session returned wrong number of sessions");
 
   const results = [];
   for (let i = 0; i < files.length; i++) {
     const blob = dataUrlToBlob(files[i].dataUrl);
-    const put = await fetch(sessions[i].uploadUrl, {
-      method: "PUT",
-      headers: { "Content-Type": files[i].mimeType },
-      body: blob,
-    });
-    if (!put.ok) {
-      const t = await put.text();
-      throw new Error(`Drive upload ${i + 1}/${files.length} failed (${put.status}): ${t}`);
-    }
-    const file = await put.json();
-    results.push({ fileId: file.id, webViewLink: file.webViewLink, name: file.name });
+    const { error } = await sb()
+      .storage.from(BUCKET)
+      .uploadToSignedUrl(sessions[i].path, sessions[i].token, blob, {
+        contentType: files[i].mimeType,
+      });
+    if (error)
+      throw new Error(`Storage upload ${i + 1}/${files.length} failed: ${error.message}`);
+    results.push({ path: sessions[i].path, name: files[i].name });
   }
   return results;
 }

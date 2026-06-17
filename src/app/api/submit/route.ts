@@ -1,57 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import nodemailer from "nodemailer";
-import { driveClient, sheetsClient } from "@/lib/google";
+import { supabaseAdmin, signPhoto, downloadPhoto } from "@/lib/supabase";
 import {
   FORMS,
   FormType,
-  SHEET_ID,
+  PhotoRef,
   EMAIL_FROM,
   EMAIL_RECIPIENTS,
 } from "@/lib/guthries";
 
 export const runtime = "nodejs";
-export const maxDuration = 60; // hobby plan caps at 10s; bumped here so it
-// at least asks for the longer slot. If hobby rejects, fall back to 10.
+export const maxDuration = 60;
 
+// Photos are already uploaded to Storage by the browser (signed URLs minted by
+// /api/storage-session). The client sends back the object paths + cid refs.
 interface Attachment {
   cid: string;
-  fileId: string;
+  path: string; // Storage object path
   name: string;
   mimeType: string;
-  webViewLink?: string;
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function appendSheetRow(tab: string, values: Record<string, string>) {
-  const sheets = await sheetsClient();
-  // Read header row to honour the sheet's current column order (parity with
-  // n8n's "defineBelow" + named-column append).
-  const hdr = await sheets.spreadsheets.values.get({
-    spreadsheetId: SHEET_ID,
-    range: `'${tab}'!1:1`,
-  });
-  const headers = (hdr.data.values?.[0] || []) as string[];
-  if (headers.length === 0)
-    throw new Error(`Sheet tab "${tab}" has no header row`);
-  const row = headers.map((h) => values[h] ?? "");
-  await sheets.spreadsheets.values.append({
-    spreadsheetId: SHEET_ID,
-    range: `'${tab}'!A1`,
-    valueInputOption: "USER_ENTERED",
-    insertDataOption: "INSERT_ROWS",
-    requestBody: { values: [row] },
-  });
-}
-
-async function fetchPhotoBytes(fileId: string): Promise<Buffer> {
-  const drive = await driveClient();
-  // Service account has Editor on the parent folder, so it can read child files.
-  const r = await drive.files.get(
-    { fileId, alt: "media", supportsAllDrives: true },
-    { responseType: "arraybuffer" }
-  );
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return Buffer.from(r.data as any);
 }
 
 function makeTransport() {
@@ -81,27 +48,46 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Unknown formType: ${formType}` }, { status: 400 });
 
   const attachments: Attachment[] = Array.isArray(body.attachments) ? body.attachments : [];
-  const photoUrl = attachments[0]?.webViewLink || null;
 
-  // 1. Append the Sheet row (parity with n8n).
+  // 1. Sign each uploaded photo -> { path, url, name, mime } stored on the row.
+  let photos: PhotoRef[];
   try {
-    const values = config.row(body, photoUrl);
-    await appendSheetRow(config.tab, values);
+    photos = await Promise.all(
+      attachments.map(async (a) => ({
+        path: a.path,
+        url: await signPhoto(a.path),
+        name: a.name,
+        mime: a.mimeType,
+      }))
+    );
   } catch (e) {
     return NextResponse.json(
-      { error: "Sheet append failed: " + (e as Error).message },
+      { error: "Photo sign failed: " + (e as Error).message },
       { status: 500 }
     );
   }
 
-  // 2. Send the email (inspection / lp only — matches n8n).
+  // 2. Insert the row (replaces the Google Sheets append).
+  try {
+    const record = config.record(body, photos);
+    const { error } = await supabaseAdmin().from(config.table).insert(record);
+    if (error) throw new Error(error.message);
+  } catch (e) {
+    return NextResponse.json(
+      { error: "DB insert failed: " + (e as Error).message },
+      { status: 500 }
+    );
+  }
+
+  // 3. Send the email (inspection / lp only — matches original). Inline images
+  //    via cid, bytes pulled from Storage.
   if (config.email && body.htmlReport) {
     try {
       const transport = makeTransport();
       const mailAttachments = await Promise.all(
         attachments.map(async (a) => ({
           filename: a.name,
-          content: await fetchPhotoBytes(a.fileId),
+          content: await downloadPhoto(a.path),
           contentType: a.mimeType,
           cid: a.cid,
         }))
@@ -115,7 +101,7 @@ export async function POST(req: NextRequest) {
       });
     } catch (e) {
       return NextResponse.json(
-        { error: "Email send failed: " + (e as Error).message, partial: "sheet_ok" },
+        { error: "Email send failed: " + (e as Error).message, partial: "db_ok" },
         { status: 500 }
       );
     }

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { uploadPhotosToDrive } from "@/lib/uploadPhotos";
+import { uploadPhotosToStorage } from "@/lib/uploadPhotos";
 
 // ─── BRAND ───────────────────────────────────────────────────────────────────
 const R = "#C8102E";
@@ -240,7 +240,7 @@ function ItemRow({ item, ans, onAnswer, onNotes, onPhotos, showPts = true }) {
   );
 }
 
-function SubmitButton({ onSubmit, submitting, submitStatus, color }) {
+function SubmitButton({ onSubmit, submitting, submitStatus, color, label = "📤 Submit" }) {
   return (
     <div style={{ marginTop:10 }}>
       <button onClick={onSubmit} disabled={submitting}
@@ -251,7 +251,7 @@ function SubmitButton({ onSubmit, submitting, submitStatus, color }) {
           boxShadow:`0 3px 10px ${color}55`, opacity: submitting ? 0.7 : 1
         }}
       >
-        {submitting ? "Sending…" : "📤 Submit to Google Sheets"}
+        {submitting ? "Sending…" : label}
       </button>
       {submitStatus === "success" && (
         <div style={{ marginTop:8, padding:"10px", background:YES_BG, borderRadius:7, color:"#2e7d32", fontSize:13, fontWeight:700, textAlign:"center" }}>
@@ -502,7 +502,13 @@ function generateInspectPDF(info, answers) {
       <td style="padding:6px;text-align:center;color:#666;">${sec.possible}</td></tr>`;
   }).join("");
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Guthrie's Inspection</title>
-  <style>body{font-family:'Segoe UI',sans-serif;margin:0;padding:20px;}table{width:100%;border-collapse:collapse;}</style>
+  <style>
+    @page { size: letter; margin: 14mm; }
+    *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    body{font-family:'Segoe UI',sans-serif;margin:0;padding:20px;}
+    table{width:100%;border-collapse:collapse;}
+    tr, img{ break-inside:avoid; page-break-inside:avoid; }
+  </style>
   </head><body>
   <div style="text-align:center;border-bottom:3px solid #C8102E;padding-bottom:16px;margin-bottom:20px;">
     <div style="font-size:28px;font-weight:900;color:#C8102E;">Guthrie's</div>
@@ -582,7 +588,13 @@ function generateInspectEmail(info, answers, cidsByItem = {}) {
       <td style="padding:6px;text-align:center;color:#666;">${sec.possible}</td></tr>`;
   }).join("");
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Guthrie's Inspection</title>
-  <style>body{font-family:'Segoe UI',sans-serif;margin:0;padding:20px;}table{width:100%;border-collapse:collapse;}</style>
+  <style>
+    @page { size: letter; margin: 14mm; }
+    *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    body{font-family:'Segoe UI',sans-serif;margin:0;padding:20px;}
+    table{width:100%;border-collapse:collapse;}
+    tr, img{ break-inside:avoid; page-break-inside:avoid; }
+  </style>
   </head><body>
   <div style="text-align:center;border-bottom:3px solid #C8102E;padding-bottom:16px;margin-bottom:20px;">
     <div style="font-size:28px;font-weight:900;color:#C8102E;">Guthrie's</div>
@@ -711,8 +723,8 @@ function RestaurantInspection({ onBack }) {
           cid: `photo_${i+1}`,
         };
       });
-      // 3. Upload direct to Drive (bypasses Vercel body limit).
-      const uploaded = await uploadPhotosToDrive(info.location, fileMetas);
+      // 3. Upload direct to Storage (bypasses Vercel body limit).
+      const uploaded = await uploadPhotosToStorage("restaurant_inspection", info.location, fileMetas);
       // 4. Map cids back to itemId for the email generator.
       const cidsByItem = {};
       fileMetas.forEach(f => {
@@ -720,7 +732,7 @@ function RestaurantInspection({ onBack }) {
       });
       const htmlReport = generateInspectEmail(info, answers, cidsByItem);
       const attachments = fileMetas.map((f, i) => ({
-        cid: f.cid, fileId: uploaded[i].fileId, name: f.name, mimeType: f.mimeType, webViewLink: uploaded[i].webViewLink,
+        cid: f.cid, path: uploaded[i].path, name: f.name, mimeType: f.mimeType,
       }));
       // 5. Payload without base64 (sections/items keep notes/answers only).
       const payload = { formType:"restaurant_inspection", ...info, totalEarned, totalPossible:TOTAL_POSSIBLE,
@@ -835,7 +847,7 @@ function RestaurantInspection({ onBack }) {
           style={{ width:"100%", padding:"13px", marginBottom:10, background:R, color:"white", border:"none", borderRadius:8, fontWeight:800, fontSize:15, cursor:"pointer", boxShadow:`0 3px 10px ${R}55` }}>
           📄 Download / Print PDF
         </button>
-        <SubmitButton onSubmit={handleSubmit} submitting={submitting} submitStatus={submitStatus} color={R} />
+        <SubmitButton onSubmit={handleSubmit} submitting={submitting} submitStatus={submitStatus} color={R} label="📤 Submit Inspection" />
       </div>
     </div>
   );
@@ -1023,14 +1035,14 @@ function LpAudit({ onBack }) {
           cid: `photo_${i+1}`,
         };
       });
-      const uploaded = await uploadPhotosToDrive(info.location, fileMetas);
+      const uploaded = await uploadPhotosToStorage("lp_audit", info.location, fileMetas);
       const cidsByItem = {};
       fileMetas.forEach(f => {
         (cidsByItem[f.itemId] = cidsByItem[f.itemId] || []).push(f.cid);
       });
       const htmlReport = generateLpEmail(info, answers, cidsByItem);
       const attachments = fileMetas.map((f, i) => ({
-        cid: f.cid, fileId: uploaded[i].fileId, name: f.name, mimeType: f.mimeType, webViewLink: uploaded[i].webViewLink,
+        cid: f.cid, path: uploaded[i].path, name: f.name, mimeType: f.mimeType,
       }));
       const payload = { formType:"lp_audit", ...info, totalEarned, totalPossible:100,
         percentage:pct.toFixed(1), timestamp:new Date().toISOString(), htmlReport, attachments,
@@ -1125,7 +1137,7 @@ function LpAudit({ onBack }) {
           style={{ width:"100%", padding:"13px", marginBottom:10, background:BLUE, color:"white", border:"none", borderRadius:8, fontWeight:800, fontSize:15, cursor:"pointer", boxShadow:`0 3px 10px ${BLUE}55` }}>
           📄 Download / Print PDF
         </button>
-        <SubmitButton onSubmit={handleSubmit} submitting={submitting} submitStatus={submitStatus} color={BLUE} />
+        <SubmitButton onSubmit={handleSubmit} submitting={submitting} submitStatus={submitStatus} color={BLUE} label="📤 Submit LP Audit" />
       </div>
     </div>
   );
@@ -1471,7 +1483,7 @@ function HowToGuide({ onBack }) {
         <GuideStep num={4} text="Add notes to any item for additional context." />
         <GuideStep num={5} text='Tap "Add Photo" to attach photos from your camera or gallery. You can add multiple photos per item.' />
         <GuideStep num={6} text='When finished, tap "Download / Print PDF" to save or print your report.' />
-        <GuideStep num={7} text='Tap "Submit to Google Sheets" to send the data automatically.' />
+        <GuideStep num={7} text='Tap "Submit Inspection" to send the data automatically.' />
 
         <GuideLabel text="12 Categories" />
         {[
@@ -1505,7 +1517,7 @@ function HowToGuide({ onBack }) {
         <GuideStep num={2} text='For each item, tap YES to earn the points or NO to lose them.' />
         <GuideStep num={3} text="Add notes or photos to document any issues found." />
         <GuideStep num={4} text="Review the Summary section to see your Score, Deducted, and Remaining points." />
-        <GuideStep num={5} text='Tap "Download / Print PDF" or "Submit to Google Sheets" when done.' />
+        <GuideStep num={5} text='Tap "Download / Print PDF" or "Submit LP Audit" when done.' />
 
         <GuideLabel text="Point Values" />
         {LP_ITEMS.map(item => (
