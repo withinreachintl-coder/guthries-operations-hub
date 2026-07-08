@@ -37,7 +37,7 @@ function Header({ title, subtitle, onBack, right }) {
           )}
           <div>
             <div style={{ fontSize:22, fontWeight:900, color:R, letterSpacing:-1, lineHeight:1 }}>
-              Guthrie's
+              Guthrie&apos;s
             </div>
             <div style={{ fontSize:9, letterSpacing:2.5, color:"#999", textTransform:"uppercase" }}>
               {subtitle || "Golden Fried Chicken Fingers"}
@@ -106,7 +106,7 @@ function HomeScreen({ onNav }) {
         background:"white", borderBottom:`3px solid ${R}`,
         padding:"20px 20px 16px", boxShadow:"0 2px 12px rgba(0,0,0,0.1)"
       }}>
-        <div style={{ fontSize:32, fontWeight:900, color:R, letterSpacing:-1.5, lineHeight:1 }}>Guthrie's</div>
+        <div style={{ fontSize:32, fontWeight:900, color:R, letterSpacing:-1.5, lineHeight:1 }}>Guthrie&apos;s</div>
         <div style={{ fontSize:9, letterSpacing:3, color:"#aaa", textTransform:"uppercase", marginBottom:6 }}>
           Golden Fried Chicken Fingers
         </div>
@@ -213,6 +213,7 @@ function ItemRow({ item, ans, onAnswer, onNotes, onPhotos, showPts = true }) {
           <div style={{ display:"flex", flexWrap:"wrap", gap:8, marginTop:8 }}>
             {photos.map((photo, idx) => (
               <div key={idx} style={{ position:"relative" }}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- data-URL preview, next/image adds no value */}
                 <img src={photo} alt={`photo ${idx+1}`}
                   style={{ height:48, width:64, objectFit:"cover", borderRadius:5, border:"1px solid #ddd" }} />
                 <button onClick={() => onPhotos(photos.filter((_, i) => i !== idx))}
@@ -796,7 +797,7 @@ function RestaurantInspection({ onBack }) {
           <div><label style={labelStyle}>Store Manager *</label><input style={inputStyle} placeholder="Name" value={info.storeManager} onChange={e=>setInfo(p=>({...p,storeManager:e.target.value}))} /></div>
           <div><label style={labelStyle}>Current Health Inspection *</label><input style={inputStyle} placeholder="Score / Grade" value={info.currentHealthInspection} onChange={e=>setInfo(p=>({...p,currentHealthInspection:e.target.value}))} /></div>
           <div><label style={labelStyle}>Previous Inspection Score *</label><input style={inputStyle} placeholder="Score" value={info.previousInspectionScore} onChange={e=>setInfo(p=>({...p,previousInspectionScore:e.target.value}))} /></div>
-          <div><label style={labelStyle}>Last Week's Food Cost *</label><input style={inputStyle} placeholder="e.g. 32.5%" value={info.lastWeekFC} onChange={e=>setInfo(p=>({...p,lastWeekFC:e.target.value}))} /></div>
+          <div><label style={labelStyle}>Last Week&apos;s Food Cost *</label><input style={inputStyle} placeholder="e.g. 32.5%" value={info.lastWeekFC} onChange={e=>setInfo(p=>({...p,lastWeekFC:e.target.value}))} /></div>
         </div>
       </div>
 
@@ -882,7 +883,6 @@ const LP_ITEMS = [
 ];
 
 const BLUE = "#1565c0";
-const BLUE_LIGHT = "#e8f0fe";
 
 function lpInitAnswers() {
   const a = {};
@@ -1216,9 +1216,8 @@ function Dashboard({ onBack }) {
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState("All");
 
+  // Runs once on mount; loading/error already init to true/null.
   useEffect(() => {
-    setLoading(true);
-    setError(null);
     const load = (type) =>
       fetch(`/api/reports?type=${type}`)
         .then(r => { if (!r.ok) throw new Error("load failed"); return r.json(); })
@@ -1408,7 +1407,7 @@ function HowToGuide({ onBack }) {
 
       <div style={{ margin:"12px 12px 10px", padding:"14px 16px", background:"#FFF3E0", border:`1px solid #FFE0B2`, borderRadius:10 }}>
         <div style={{ fontSize:13, color:"#E65100", fontWeight:600, lineHeight:1.6 }}>
-          📖 Welcome to the Guthrie's Operations Hub! Tap any section below to learn how it works.
+          📖 Welcome to the Guthrie&apos;s Operations Hub! Tap any section below to learn how it works.
         </div>
       </div>
 
@@ -1457,7 +1456,7 @@ function HowToGuide({ onBack }) {
         </div>
 
         <GuideLabel text="Location Filter" />
-        <div>Tap any location button at the top to filter all KPIs and trends to just that location. Tap "All" to see everything.</div>
+        <div>Tap any location button at the top to filter all KPIs and trends to just that location. Tap &quot;All&quot; to see everything.</div>
       </GuideAccordion>
 
       {/* Restaurant Inspection */}
@@ -1722,6 +1721,7 @@ function ReportsScreen({ onBack }) {
                 <div style={{ display:"flex", flexWrap:"wrap", gap:8 }}>
                   {photos.map((p, i) => (
                     <a key={i} href={p.url} target="_blank" rel="noreferrer">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- remote signed-URL thumbnail, next/image adds no value */}
                       <img src={p.url} alt={p.name || `photo ${i+1}`}
                         style={{ height:80, width:106, objectFit:"cover", borderRadius:6, border:"1px solid #ddd" }} />
                     </a>
