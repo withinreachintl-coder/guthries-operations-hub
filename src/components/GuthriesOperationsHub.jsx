@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { uploadPhotosToStorage } from "@/lib/uploadPhotos";
+import { renderReportHtml } from "@/lib/report-html";
 
 // ─── BRAND ───────────────────────────────────────────────────────────────────
 const R = "#C8102E";
@@ -82,6 +83,14 @@ function HomeScreen({ onNav }) {
       accent:"#e8f0fe"
     },
     {
+      id:"reports",
+      emoji:"🗂️",
+      title:"Reports",
+      desc:"Recall past inspections and audits — view, print, save, or re-email",
+      color:"#00897b",
+      accent:"#e0f2f1"
+    },
+    {
       id:"guide",
       emoji:"📖",
       title:"How-To Guide",
@@ -137,7 +146,7 @@ function HomeScreen({ onNav }) {
           borderRadius:10, border:"1px dashed #ddd", textAlign:"center"
         }}>
           <div style={{ fontSize:12, color:"#aaa" }}>
-            💡 All forms generate a downloadable PDF and can send data to Google Sheets
+            💡 All forms generate a downloadable PDF and save to Supabase — recall them anytime under Reports
           </div>
         </div>
       </div>
@@ -1544,6 +1553,286 @@ function HowToGuide({ onBack }) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+//  REPORTS — recall past inspections + LP audits from Supabase
+// ══════════════════════════════════════════════════════════════════════════════
+const TEAL = "#00897b";
+const REPORT_TYPES = [
+  { key: "all", label: "All" },
+  { key: "restaurant_inspection", label: "Inspections" },
+  { key: "lp_audit", label: "LP Audits" },
+];
+
+function typeMeta(type) {
+  return type === "lp_audit"
+    ? { label: "LP Audit", emoji: "🔒", color: BLUE }
+    : { label: "Inspection", emoji: "🍗", color: R };
+}
+
+function fmtWhen(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return isNaN(d) ? "—" : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+// Native on-screen breakdown of a stored row's sections / items.
+function ReportItemsList({ type, row }) {
+  const itemLine = (it, i) => {
+    const bg = it.answer === "yes" ? YES_BG : it.answer === "no" ? NO_BG : "white";
+    return (
+      <div key={i} style={{ background:bg, border:"1px solid #eee", borderRadius:6, padding:"8px 10px", marginBottom:6 }}>
+        <div style={{ display:"flex", justifyContent:"space-between", gap:8 }}>
+          <span style={{ fontSize:12.5, color:"#222", lineHeight:1.4 }}>{it.text}</span>
+          <span style={{ fontSize:11, fontWeight:800, flexShrink:0, color: it.answer === "yes" ? "#2e7d32" : it.answer === "no" ? R : "#aaa" }}>
+            {it.answer ? it.answer.toUpperCase() : "—"} · {it.pts}
+          </span>
+        </div>
+        {it.notes ? <div style={{ fontSize:11, color:"#666", marginTop:4 }}>{it.notes}</div> : null}
+      </div>
+    );
+  };
+  if (type === "lp_audit") {
+    return <div>{(row.items || []).map(itemLine)}</div>;
+  }
+  return (
+    <div>
+      {(row.sections || []).map((sec, si) => (
+        <div key={si} style={{ marginBottom:14 }}>
+          <div style={{ background:R, color:"white", padding:"6px 10px", borderRadius:6, fontWeight:700, fontSize:12.5, marginBottom:8 }}>
+            {sec.title} — {sec.earned}/{sec.possible} pts
+          </div>
+          {(sec.items || []).map(itemLine)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReportsScreen({ onBack }) {
+  const [view, setView] = useState("list"); // "list" | "detail"
+  const [reports, setReports] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [locFilter, setLocFilter] = useState("All");
+  const [typeFilter, setTypeFilter] = useState("all");
+
+  const [selected, setSelected] = useState(null); // { type, row }
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [emailStatus, setEmailStatus] = useState(null);
+  const [emailing, setEmailing] = useState(false);
+
+  useEffect(() => {
+    setLoading(true);
+    setError(null);
+    const params = new URLSearchParams();
+    if (typeFilter !== "all") params.set("type", typeFilter);
+    if (locFilter !== "All") params.set("location", locFilter);
+    fetch(`/api/reports?${params.toString()}`)
+      .then(r => { if (!r.ok) throw new Error("Failed to load reports"); return r.json(); })
+      .then(d => setReports(d.reports || []))
+      .catch(() => setError("Could not load reports. Check your connection and try again."))
+      .finally(() => setLoading(false));
+  }, [typeFilter, locFilter]);
+
+  const openDetail = async (rep) => {
+    setDetailLoading(true);
+    setEmailStatus(null);
+    setSelected(null);
+    setView("detail");
+    try {
+      const res = await fetch(`/api/reports/detail?type=${rep.type}&id=${rep.id}`);
+      if (!res.ok) throw new Error("load failed");
+      const d = await res.json();
+      setSelected({ type: d.type, row: d.report });
+    } catch {
+      setSelected({ type: rep.type, row: null });
+    }
+    setDetailLoading(false);
+  };
+
+  const printReport = () => {
+    if (!selected?.row) return;
+    const html = renderReportHtml(selected.type, selected.row);
+    const win = window.open("", "_blank");
+    if (!win) return;
+    win.document.write(html);
+    win.document.close();
+    win.onload = () => win.print();
+  };
+
+  const reEmail = async () => {
+    if (!selected?.row) return;
+    setEmailing(true);
+    setEmailStatus(null);
+    try {
+      const res = await fetch("/api/reports/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: selected.type, id: selected.row.id }),
+      });
+      setEmailStatus(res.ok ? "success" : "error");
+    } catch {
+      setEmailStatus("error");
+    }
+    setEmailing(false);
+  };
+
+  // ── DETAIL VIEW ──────────────────────────────────────────────────────────
+  if (view === "detail") {
+    const t = selected ? typeMeta(selected.type) : typeMeta("restaurant_inspection");
+    const row = selected?.row;
+    const photos = Array.isArray(row?.photos) ? row.photos : [];
+    return (
+      <div style={{ fontFamily:"'Segoe UI',system-ui,sans-serif", background:"#f2f2f2", minHeight:"100vh", paddingBottom:40 }}>
+        <Header title="Report" subtitle="Operations Hub" onBack={() => { setView("list"); setSelected(null); }} />
+
+        {detailLoading && (
+          <div style={{ textAlign:"center", padding:"60px 20px", color:"#888", fontWeight:600 }}>Loading report…</div>
+        )}
+        {!detailLoading && !row && (
+          <div style={{ margin:12, padding:16, background:NO_BG, border:`1px solid ${NO_BD}`, borderRadius:10, textAlign:"center", color:R, fontWeight:700 }}>
+            Could not load this report.
+          </div>
+        )}
+
+        {!detailLoading && row && (
+          <>
+            {/* Meta + score */}
+            <div style={{ margin:"12px 12px 10px", background:"white", borderRadius:10, padding:16, boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
+              <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:10 }}>
+                <span style={{ fontSize:20 }}>{t.emoji}</span>
+                <span style={{ fontWeight:800, fontSize:15, color:t.color }}>{t.label}</span>
+              </div>
+              <div style={{ fontSize:13, color:"#555", lineHeight:1.8 }}>
+                <div><b>Location:</b> {row.location || "—"}</div>
+                <div><b>{selected.type === "lp_audit" ? "Auditor" : "Inspector"}:</b> {(selected.type === "lp_audit" ? row.auditor_name : row.inspector_name) || "—"}</div>
+                <div><b>Date:</b> {(selected.type === "lp_audit" ? row.audit_date : row.inspection_date) || "—"}</div>
+                <div><b>Submitted:</b> {fmtWhen(row.submitted_at)}</div>
+              </div>
+              <div style={{ textAlign:"center", background:t.color, color:"white", padding:"12px", borderRadius:8, marginTop:12, fontSize:22, fontWeight:900 }}>
+                {row.total_earned ?? 0} / {row.total_possible ?? (selected.type === "lp_audit" ? 100 : 0)} — {row.percentage != null ? Number(row.percentage).toFixed(1) : "0.0"}%
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div style={{ margin:"0 12px 10px", background:"white", borderRadius:10, padding:16, boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
+              <div style={{ fontWeight:800, fontSize:13, color:TEAL, marginBottom:12, textTransform:"uppercase", letterSpacing:0.5 }}>Print · Save · Email</div>
+              <button onClick={printReport}
+                style={{ width:"100%", padding:"13px", marginBottom:10, background:t.color, color:"white", border:"none", borderRadius:8, fontWeight:800, fontSize:15, cursor:"pointer" }}>
+                📄 Print / Save as PDF
+              </button>
+              <button onClick={reEmail} disabled={emailing}
+                style={{ width:"100%", padding:"13px", background:TEAL, color:"white", border:"none", borderRadius:8, fontWeight:800, fontSize:15, cursor: emailing ? "default" : "pointer", opacity: emailing ? 0.7 : 1 }}>
+                {emailing ? "Sending…" : "✉️ Re-email report + photos"}
+              </button>
+              {emailStatus === "success" && (
+                <div style={{ marginTop:8, padding:"10px", background:YES_BG, borderRadius:7, color:"#2e7d32", fontSize:13, fontWeight:700, textAlign:"center" }}>
+                  ✅ Emailed to the reports list.
+                </div>
+              )}
+              {emailStatus === "error" && (
+                <div style={{ marginTop:8, padding:"10px", background:NO_BG, borderRadius:7, color:R, fontSize:13, fontWeight:700, textAlign:"center" }}>
+                  ❌ Email failed. Please try again.
+                </div>
+              )}
+            </div>
+
+            {/* Photos */}
+            {photos.length > 0 && (
+              <div style={{ margin:"0 12px 10px", background:"white", borderRadius:10, padding:16, boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
+                <div style={{ fontWeight:800, fontSize:13, color:TEAL, marginBottom:12, textTransform:"uppercase", letterSpacing:0.5 }}>Photos ({photos.length})</div>
+                <div style={{ display:"flex", flexWrap:"wrap", gap:8 }}>
+                  {photos.map((p, i) => (
+                    <a key={i} href={p.url} target="_blank" rel="noreferrer">
+                      <img src={p.url} alt={p.name || `photo ${i+1}`}
+                        style={{ height:80, width:106, objectFit:"cover", borderRadius:6, border:"1px solid #ddd" }} />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Breakdown */}
+            <div style={{ margin:"0 12px", background:"white", borderRadius:10, padding:16, boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
+              <div style={{ fontWeight:800, fontSize:13, color:TEAL, marginBottom:12, textTransform:"uppercase", letterSpacing:0.5 }}>Breakdown</div>
+              <ReportItemsList type={selected.type} row={row} />
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  // ── LIST VIEW ────────────────────────────────────────────────────────────
+  return (
+    <div style={{ fontFamily:"'Segoe UI',system-ui,sans-serif", background:"#f2f2f2", minHeight:"100vh", paddingBottom:40 }}>
+      <Header title="Reports" subtitle="Operations Hub" onBack={onBack} />
+
+      {/* Type filter */}
+      <div style={{ background:"white", padding:"10px 12px 4px", borderBottom:"1px solid #f0f0f0" }}>
+        {REPORT_TYPES.map(rt => (
+          <button key={rt.key} onClick={() => setTypeFilter(rt.key)}
+            style={{ display:"inline-block", padding:"6px 14px", marginRight:8, marginBottom:6, border:"none", borderRadius:20, fontSize:12, fontWeight:700, cursor:"pointer",
+              background: typeFilter === rt.key ? TEAL : "#f0f0f0", color: typeFilter === rt.key ? "white" : "#666" }}>
+            {rt.label}
+          </button>
+        ))}
+      </div>
+      {/* Location filter */}
+      <div style={{ background:"white", padding:"6px 12px 10px", borderBottom:"1px solid #eee", overflowX:"auto", whiteSpace:"nowrap" }}>
+        {["All", ...LOCATIONS].map(loc => (
+          <button key={loc} onClick={() => setLocFilter(loc)}
+            style={{ display:"inline-block", padding:"6px 14px", marginRight:8, border:"none", borderRadius:20, fontSize:12, fontWeight:700, cursor:"pointer",
+              background: locFilter === loc ? "#333" : "#f0f0f0", color: locFilter === loc ? "white" : "#666" }}>
+            {loc}
+          </button>
+        ))}
+      </div>
+
+      {loading && (
+        <div style={{ textAlign:"center", padding:"60px 20px", color:"#888", fontWeight:600 }}>Loading reports…</div>
+      )}
+      {error && (
+        <div style={{ margin:12, padding:16, background:NO_BG, border:`1px solid ${NO_BD}`, borderRadius:10, textAlign:"center" }}>
+          <div style={{ fontSize:14, color:R, fontWeight:700 }}>{error}</div>
+        </div>
+      )}
+      {!loading && !error && reports.length === 0 && (
+        <div style={{ textAlign:"center", padding:"50px 20px", color:"#aaa", fontSize:14 }}>
+          No reports found{locFilter !== "All" ? ` for ${locFilter}` : ""}.
+        </div>
+      )}
+
+      {!loading && !error && reports.length > 0 && (
+        <div style={{ padding:12 }}>
+          {reports.map(rep => {
+            const t = typeMeta(rep.type);
+            const pct = rep.percentage != null ? Number(rep.percentage) : null;
+            const pctColor = pct == null ? "#aaa" : pct >= 85 ? "#2e7d32" : pct >= 60 ? "#e65100" : R;
+            return (
+              <button key={`${rep.type}_${rep.id}`} onClick={() => openDetail(rep)}
+                style={{ width:"100%", display:"flex", alignItems:"center", gap:12, background:"white", border:"none", borderLeft:`5px solid ${t.color}`,
+                  borderRadius:10, padding:"14px 16px", marginBottom:10, cursor:"pointer", textAlign:"left", boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
+                <div style={{ fontSize:22, flexShrink:0 }}>{t.emoji}</div>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ fontWeight:800, fontSize:14, color:"#1a1a1a" }}>{rep.location || "—"} · {t.label}</div>
+                  <div style={{ fontSize:12, color:"#888", marginTop:2 }}>
+                    {fmtWhen(rep.submitted_at)}{rep.name ? ` · ${rep.name}` : ""}{rep.photo_count > 0 ? ` · 📷 ${rep.photo_count}` : ""}
+                  </div>
+                </div>
+                <div style={{ textAlign:"right", flexShrink:0 }}>
+                  <div style={{ fontSize:18, fontWeight:900, color:pctColor }}>{pct != null ? `${pct.toFixed(0)}%` : "—"}</div>
+                  <div style={{ fontSize:16, color:"#ccc" }}>›</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 //  ROOT APP
 // ══════════════════════════════════════════════════════════════════════════════
 export default function App() {
@@ -1552,6 +1841,7 @@ export default function App() {
   if (screen === "inspection") return <RestaurantInspection onBack={() => setScreen("home")} />;
   if (screen === "lp")         return <LpAudit             onBack={() => setScreen("home")} />;
   if (screen === "dashboard")  return <Dashboard           onBack={() => setScreen("home")} />;
+  if (screen === "reports")    return <ReportsScreen       onBack={() => setScreen("home")} />;
   if (screen === "guide")      return <HowToGuide          onBack={() => setScreen("home")} />;
   return <HomeScreen onNav={setScreen} />;
 }
