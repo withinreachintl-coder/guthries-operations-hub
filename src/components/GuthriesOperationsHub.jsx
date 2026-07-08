@@ -1155,39 +1155,16 @@ function LpAudit({ onBack }) {
 // ══════════════════════════════════════════════════════════════════════════════
 //  FORM 4 — DASHBOARD
 // ══════════════════════════════════════════════════════════════════════════════
-const SHEET_ID = "1sDOlld_vsXQOamXWmV277jF-6Jl_XQGVU9d4gkcOov4";
-const API_KEY = "AIzaSyCbUZJ49uk2OX3lDoeR2nBU9-4JlM8FAwQ";
 const PURPLE = "#6a1b9a";
 
-function fetchSheet(tabName) {
-  return fetch(`https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/${encodeURIComponent(tabName)}?key=${API_KEY}`)
-    .then(r => { if (!r.ok) throw new Error(`Failed to fetch ${tabName}`); return r.json(); })
-    .then(data => {
-      if (!data.values || data.values.length < 2) return [];
-      const headers = data.values[0].map(h => h.trim().toLowerCase());
-      return data.values.slice(1).map(row => {
-        const obj = {};
-        headers.forEach((h, i) => { obj[h] = row[i] || ""; });
-        return obj;
-      });
-    });
-}
-
-function parseScore(row) {
-  const pctField = row.percentage || row.score || row["score %"] || row["score%"] || row.pct || "";
-  const num = parseFloat(pctField);
-  if (!isNaN(num)) return num;
-  const earned = parseFloat(row.totalearned || row.earned || row.total_earned || "0");
-  const possible = parseFloat(row.totalpossible || row.possible || row.total_possible || "1");
-  return possible > 0 ? (earned / possible) * 100 : 0;
-}
-
-function parseLocation(row) {
-  return row.location || row.store || row.site || "Unknown";
-}
-
-function parseDate(row) {
-  return row.date || row.timestamp?.split("T")[0] || "—";
+// Map a /api/reports summary row to the { score, location, date } shape the
+// dashboard KPIs + trend tables consume.
+function toMetric(rep) {
+  return {
+    score: rep.percentage != null ? Number(rep.percentage) : 0,
+    location: rep.location || "Unknown",
+    date: rep.date || (rep.submitted_at ? rep.submitted_at.split("T")[0] : "—"),
+  };
 }
 
 function scoreColor(pct, thresholds) {
@@ -1242,13 +1219,14 @@ function Dashboard({ onBack }) {
   useEffect(() => {
     setLoading(true);
     setError(null);
-    Promise.all([
-      fetchSheet("Inspections").catch(() => []),
-      fetchSheet("Loss Prevention Audits").catch(() => []),
-    ])
+    const load = (type) =>
+      fetch(`/api/reports?type=${type}`)
+        .then(r => { if (!r.ok) throw new Error("load failed"); return r.json(); })
+        .then(d => d.reports || []);
+    Promise.all([load("restaurant_inspection"), load("lp_audit")])
       .then(([insp, lp]) => {
-        setInspections(insp.map(r => ({ score: parseScore(r), location: parseLocation(r), date: parseDate(r) })));
-        setLpAudits(lp.map(r => ({ score: parseScore(r), location: parseLocation(r), date: parseDate(r) })));
+        setInspections(insp.map(toMetric));
+        setLpAudits(lp.map(toMetric));
       })
       .catch(() => setError("Failed to load dashboard data. Check your connection and try again."))
       .finally(() => setLoading(false));
@@ -1272,7 +1250,8 @@ function Dashboard({ onBack }) {
     Object.entries(byLoc).forEach(([loc, scores]) => { const a = scores.reduce((s,v)=>s+v,0)/scores.length; if (a < botAvg) { botAvg = a; bot = loc; } });
     return bot || "—";
   };
-  const last10 = (rows) => [...rows].reverse().slice(0, 10);
+  // /api/reports is already newest-first (submitted_at desc).
+  const last10 = (rows) => rows.slice(0, 10);
 
   const fi = filtered(inspections);
   const fl = filtered(lpAudits);
@@ -1454,7 +1433,7 @@ function HowToGuide({ onBack }) {
 
       {/* Dashboard */}
       <GuideAccordion title="Dashboard" emoji="📊">
-        <div style={{ marginBottom:8 }}>The Dashboard shows real-time KPIs pulled from your Google Sheets data for both Restaurant Inspections and Loss Prevention Audits.</div>
+        <div style={{ marginBottom:8 }}>The Dashboard shows real-time KPIs pulled from your Supabase data for both Restaurant Inspections and Loss Prevention Audits.</div>
 
         <GuideLabel text="What You'll See" />
         <div style={{ marginBottom:4 }}><strong>Avg Score</strong> — The average score % across all submissions (or filtered by location).</div>
